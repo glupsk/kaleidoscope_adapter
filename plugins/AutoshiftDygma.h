@@ -93,7 +93,8 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
    * AUTOSHIFT_* code, at a moment when nothing is pending any more. Deciding
    * again there would retain the key and turn Ctrl+A into Ctrl+Shift+A. The
    * bit is only cleared there when every qukey the key waited behind turned
-   * out to be a tap and no modifier is held.
+   * out to be a tap and no modifier is held -- or, for a key the SuperKeys
+   * timeline held back, when the timeline presses it (claimHeldBackKey()).
    *
    * Sized for the largest Dygma matrix rather than the current one, so the
    * plugin is board-independent. Stale bits are harmless: every genuine
@@ -168,6 +169,11 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
 
   /* When a press Qukeys is replaying really happened. */
   uint32_t replayedPressTime(void);
+
+  /* On the SuperKeys timeline's injected press of a key it held back: takes
+   * the key back and retains it, if we let it through only because a
+   * superkey was undecided. Returns true when it did. */
+  bool claimHeldBackKey(Key &mapped_key, KeyAddr key_addr);
 
   /* Adds to the report the modifiers of every active one-shot, sticky ones
    * included, ahead of a mid-scan sendReport(). */

@@ -82,9 +82,14 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
 {
   /* Our own injections, and the SuperKeys timeline re-injections that re-enter
    * the hook chain from the top, must never be reprocessed. This is also what
-   * makes emitTap() safe to call from inside this handler. */
+   * makes emitTap() safe to call from inside this handler. The one exception
+   * is a key the timeline held back that we take back (claimHeldBackKey()). */
   if (key_state & INJECTED)
   {
+    if (keyToggledOn(key_state) && claimHeldBackKey(mapped_key, key_addr))
+    {
+      return EventHandlerResult::EVENT_CONSUMED;
+    }
     return EventHandlerResult::OK;
   }
 
@@ -398,6 +403,57 @@ uint32_t AutoshiftDygma::replayedPressTime(void)
    * than 65 seconds ago. */
   uint32_t now = Runtime.millisAtCycleStart();
   return now - (uint16_t)((uint16_t)now - ::qukeys.replayedEventTimestamp());
+}
+
+bool AutoshiftDygma::claimHeldBackKey(Key &mapped_key, KeyAddr key_addr)
+{
+  /* The SuperKeys timeline is pressing a key it held back behind a superkey
+   * that has finished. A key interrupting an undecided superkey turns it into
+   * a tap, so if we let the key through as a plain key only because the
+   * superkey was undecided, take it back now and give it its Autoshift, as
+   * after a qukey's tap. Not if the key is up already -- it was a tap -- or if
+   * something is still pending or a modifier is held. The press comes about
+   * a cycle after the physical one, which is close enough to time from. */
+  if (!keyRoleManager.isDeliveringHeldBackKey() ||
+      !isBypassed(key_addr) ||
+      !Runtime.device().isKeyswitchPressed(key_addr) ||
+      keyRoleManager.hasPendingRoleKey() ||
+      isModifierHeld())
+  {
+    return false;
+  }
+
+  uint8_t keycode = mapped_key.getKeyCode();
+
+  if (!isValidKeycode(keycode) ||
+      p_autoshift_config == nullptr ||
+      p_autoshift_config->enabled == 0 ||
+      CapsWordTrigger.isActive())
+  {
+    return false;
+  }
+
+  /* A key we already hold went down after this one, once the superkey had
+   * finished: by rollover this one is a tap anyway, and it must reach the
+   * host first, so it goes through as it is. */
+  if (state_ != State::IDLE)
+  {
+    return false;
+  }
+
+  setBypassed(key_addr, false);
+  pending_addr_ = key_addr;
+  pending_kc_   = keycode;
+  start_time_   = Runtime.millisAtCycleStart();
+  state_        = State::WAITING;
+
+  /* key_events.cpp has just cached the plain key for this address. The key's
+   * held events must look up as ours again to reach the waiting state. */
+  Layer.updateLiveCompositeKeymap(key_addr, Key(uint16_t(ranges::AUTOSHIFT_FIRST + keycode)));
+
+  AS_LOG("[AS] took back a key the superkey timeline held back, kc=0x%02X", keycode);
+
+  return true;
 }
 
 void AutoshiftDygma::emitTap(KeyAddr interrupting_addr)
