@@ -21,6 +21,7 @@
 #include "CapsWordDygma.h"
 #include "KeyRoleManager.h"
 #include "OneShotDygma.h"
+#include "QukeysDygma.h"
 
 #include "Kaleidoscope-FocusSerial.h"
 #include "kaleidoscope/key_events.h"
@@ -128,7 +129,7 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
     /* The tapped key has not been physically released yet, so claim its
      * address until it is. */
     setResolved(pending_addr_, true);
-    emitTap();
+    emitTap(key_addr);
   }
 
   uint16_t raw = mapped_key.getRaw();
@@ -179,15 +180,31 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
    * timer, no retention. Holding it then yields Ctrl+C rather than
    * Ctrl+Shift+C, which is what you want while arming a shortcut.
    *
-   * The decision is taken once, on the genuine physical press, and remembered
-   * for the rest of that press. Qukeys replays what it queued as a fresh
+   * The decision is taken on the genuine physical press and remembered for
+   * the rest of that press. Qukeys replays what it queued as a fresh
    * toggle-on with no INJECTED flag and with the original AUTOSHIFT_* code
    * (its isQukey() re-reads the raw keymap, not the live composite cache), by
    * which time nothing is pending any more -- deciding again there would
-   * retain the key after all. */
-  if (keyToggledOn(key_state) && !keyRoleManager.isReplayingQueuedEvent())
+   * retain the key after all.
+   *
+   * Except when every qukey the key waited behind turned out to be a tap.
+   * Then nothing is held for a shortcut, and the key gets its Autoshift after
+   * all, timed from its physical press. That is a roll from a Space qukey
+   * into a letter: without it, holding the letter typed it over and over
+   * instead of its capital. */
+  bool replayed_press = false;
+
+  if (keyToggledOn(key_state))
   {
-    setBypassed(key_addr, keyRoleManager.hasPendingRoleKey());
+    if (!keyRoleManager.isReplayingQueuedEvent())
+    {
+      setBypassed(key_addr, keyRoleManager.hasPendingRoleKey());
+    }
+    else if (isBypassed(key_addr) && ::qukeys.isReplayAfterQukeyTap())
+    {
+      setBypassed(key_addr, false);
+      replayed_press = true;
+    }
   }
 
   if (isBypassed(key_addr))
@@ -205,7 +222,7 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
   {
     pending_addr_ = key_addr;
     pending_kc_   = keycode;
-    start_time_   = Runtime.millisAtCycleStart();
+    start_time_   = replayed_press ? replayedPressTime() : Runtime.millisAtCycleStart();
     state_        = State::WAITING;
 
     AS_LOG("[AS] retained, waiting for tap/hold decision");
@@ -274,28 +291,36 @@ void AutoshiftDygma::passThroughAsPlainKey(Key &mapped_key, KeyAddr key_addr,
   }
 }
 
-void AutoshiftDygma::pressHeldKeys(void)
+void AutoshiftDygma::pressHeldKeys(KeyAddr interrupting_addr)
 {
   for (auto key_addr : KeyAddr::all())
   {
+    /* A key whose release still waits in the Qukeys queue stays in the report
+     * even if it is up already: Qukeys presses it again after the scan. */
+    bool held_by_qukeys = ::qukeys.isReleaseQueued(key_addr);
+
     /* Only keys already down before this cycle: a key going down right now is
      * the one interrupting us by rollover, and it must land AFTER the tap, not
-     * on it.
+     * on it. A press Qukeys replays interrupts us too, though its key has
+     * been down for a while.
      *
      * A key coming up in this cycle stays: Qukeys queues its release and
      * presses it again after the scan, so it is in this cycle's last report
      * too. Left out here, it would come up on the host and go down again:
      * a held 'I' let go together with the tap would be typed again as 'i'. */
-    if (!Runtime.device().wasKeyswitchPressed(key_addr) ||
-        Runtime.device().isKeyMasked(key_addr))
+    if ((!held_by_qukeys && !Runtime.device().wasKeyswitchPressed(key_addr)) ||
+        Runtime.device().isKeyMasked(key_addr) ||
+        key_addr == interrupting_addr)
     {
       continue;
     }
 
     /* Only keys in the report the host has now. That leaves out the keys we
      * swallow (pending and resolved) and the keys a plugin ahead of us holds
-     * back (Combos members): adding those would type them. */
-    if (!keyBit(let_through_last_cycle_, key_addr))
+     * back (Combos members): adding those would type them. It also leaves out
+     * the keys whose press still waits in the Qukeys queue: we let their
+     * events through, but Qukeys holds them back. */
+    if (!keyBit(let_through_last_cycle_, key_addr) || ::qukeys.isPressQueued(key_addr))
     {
       continue;
     }
@@ -330,7 +355,15 @@ void AutoshiftDygma::pressOneShotModifiers(void)
   }
 }
 
-void AutoshiftDygma::emitTap(void)
+uint32_t AutoshiftDygma::replayedPressTime(void)
+{
+  /* The queue keeps the time on a 16-bit clock, and the press happened less
+   * than 65 seconds ago. */
+  uint32_t now = Runtime.millisAtCycleStart();
+  return now - (uint16_t)((uint16_t)now - ::qukeys.replayedEventTimestamp());
+}
+
+void AutoshiftDygma::emitTap(KeyAddr interrupting_addr)
 {
   Key key(pending_kc_, 0);
 
@@ -341,7 +374,7 @@ void AutoshiftDygma::emitTap(void)
    * bare: Ctrl+C would type a plain 'c'. Any other missing key would come up
    * on the host and go down again at the end of the cycle: a held 'S' would
    * be typed twice. */
-  pressHeldKeys();
+  pressHeldKeys(interrupting_addr);
   pressOneShotModifiers();
 
   /* Press and release fit in a single cycle, as long as the report is pushed
@@ -363,7 +396,7 @@ void AutoshiftDygma::emitTap(void)
    * this cycle -- so put those back. */
   if (::OneShot.consumeOnKeyPress(key))
   {
-    pressHeldKeys();
+    pressHeldKeys(interrupting_addr);
   }
 
   debug_taps_++;

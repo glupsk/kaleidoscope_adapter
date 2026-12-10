@@ -91,7 +91,9 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
    * isQukey() re-reads the raw keymap rather than the live composite cache --
    * so the replay arrives as a fresh toggle-on carrying the original
    * AUTOSHIFT_* code, at a moment when nothing is pending any more. Deciding
-   * again there would retain the key and turn Ctrl+A into Ctrl+Shift+A.
+   * again there would retain the key and turn Ctrl+A into Ctrl+Shift+A. The
+   * bit is only cleared there when every qukey the key waited behind turned
+   * out to be a tap.
    *
    * Sized for the largest Dygma matrix rather than the current one, so the
    * plugin is board-independent. Stale bits are harmless: every genuine
@@ -149,12 +151,16 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
   EventHandlerResult processKeyswitchEvent(Key &mapped_key, KeyAddr key_addr, uint8_t key_state);
 
   /* Emits the unshifted character as a complete press/release pair within the
-   * current cycle. */
-  void emitTap(void);
+   * current cycle. `interrupting_addr` is the key whose press resolved the tap
+   * by rollover, if any. */
+  void emitTap(KeyAddr interrupting_addr = KeyAddr());
 
   /* Adds to the report every key that was in the last report and is still
-   * held, ahead of a mid-scan sendReport(). */
-  void pressHeldKeys(void);
+   * held, ahead of a mid-scan sendReport(). Leaves out `interrupting_addr`. */
+  void pressHeldKeys(KeyAddr interrupting_addr);
+
+  /* When a press Qukeys is replaying really happened. */
+  uint32_t replayedPressTime(void);
 
   /* Adds to the report the modifiers of every active one-shot, sticky ones
    * included, ahead of a mid-scan sendReport(). */
