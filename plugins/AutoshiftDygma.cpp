@@ -280,9 +280,13 @@ void AutoshiftDygma::pressHeldKeys(void)
   {
     /* Only keys already down before this cycle: a key going down right now is
      * the one interrupting us by rollover, and it must land AFTER the tap, not
-     * on it. */
-    if (!Runtime.device().isKeyswitchPressed(key_addr) ||
-        !Runtime.device().wasKeyswitchPressed(key_addr) ||
+     * on it.
+     *
+     * A key coming up in this cycle stays: Qukeys queues its release and
+     * presses it again after the scan, so it is in this cycle's last report
+     * too. Left out here, it would come up on the host and go down again:
+     * a held 'I' let go together with the tap would be typed again as 'i'. */
+    if (!Runtime.device().wasKeyswitchPressed(key_addr) ||
         Runtime.device().isKeyMasked(key_addr))
     {
       continue;
