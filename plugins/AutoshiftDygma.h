@@ -56,6 +56,7 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
   AutoshiftDygma(void) {}
 
   EventHandlerResult onKeyswitchEvent(Key &mapped_key, KeyAddr key_addr, uint8_t key_state);
+  EventHandlerResult beforeEachCycle();
   EventHandlerResult beforeReportingState();
   EventHandlerResult onFocusEvent(const char *command);
   EventHandlerResult onSetup();
@@ -115,6 +116,14 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
   bool isResolved(KeyAddr key_addr) const { return keyBit(resolved_, key_addr); }
   void setResolved(KeyAddr key_addr, bool resolved) { setKeyBit(resolved_, key_addr, resolved); }
 
+  /* One bit per key address: "this plugin let the key's press or hold go on
+   * down the chain", for this cycle and for the previous one. The previous
+   * cycle's bits stand for the report the host has now: the keys we swallow
+   * are not in it, and neither are the keys a plugin ahead of us holds back,
+   * since their events never reach us. */
+  uint8_t  let_through_this_cycle_[MAX_TRACKED_KEYS / 8] = {0};
+  uint8_t  let_through_last_cycle_[MAX_TRACKED_KEYS / 8] = {0};
+
   static bool keyBit(const uint8_t *bits, KeyAddr key_addr) {
     if (!key_addr.isValid()) return false;
     uint8_t offset = key_addr.toInt();
@@ -135,13 +144,17 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
 
   const autoshift_config_t * p_autoshift_config = nullptr;
 
+  /* The event handling proper. onKeyswitchEvent() wraps it to note which keys
+   * go on down the chain. */
+  EventHandlerResult processKeyswitchEvent(Key &mapped_key, KeyAddr key_addr, uint8_t key_state);
+
   /* Emits the unshifted character as a complete press/release pair within the
    * current cycle. */
   void emitTap(void);
 
-  /* Adds to the report every modifier key that is physically held since
-   * before this cycle, ahead of a mid-scan sendReport(). */
-  void pressHeldModifiers(void);
+  /* Adds to the report every key that was in the last report and is still
+   * held, ahead of a mid-scan sendReport(). */
+  void pressHeldKeys(void);
 
   /* Adds to the report the modifiers of every active one-shot, sticky ones
    * included, ahead of a mid-scan sendReport(). */

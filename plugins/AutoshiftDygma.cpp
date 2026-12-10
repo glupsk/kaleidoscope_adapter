@@ -53,6 +53,32 @@ namespace plugin {
 
 EventHandlerResult AutoshiftDygma::onKeyswitchEvent(Key &mapped_key, KeyAddr key_addr, uint8_t key_state)
 {
+  EventHandlerResult result = processKeyswitchEvent(mapped_key, key_addr, key_state);
+
+  /* Note every key we let on down the chain while it is pressed: it goes into
+   * this cycle's report. In the next cycle, emitTap() keeps those keys in its
+   * mid-scan report. */
+  if (result == EventHandlerResult::OK && keyIsPressed(key_state) && !(key_state & INJECTED))
+  {
+    setKeyBit(let_through_this_cycle_, key_addr, true);
+  }
+
+  return result;
+}
+
+EventHandlerResult AutoshiftDygma::beforeEachCycle()
+{
+  for (uint8_t i = 0; i < sizeof(let_through_this_cycle_); i++)
+  {
+    let_through_last_cycle_[i] = let_through_this_cycle_[i];
+    let_through_this_cycle_[i] = 0;
+  }
+
+  return EventHandlerResult::OK;
+}
+
+EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAddr key_addr, uint8_t key_state)
+{
   /* Our own injections, and the SuperKeys timeline re-injections that re-enter
    * the hook chain from the top, must never be reprocessed. This is also what
    * makes emitTap() safe to call from inside this handler. */
@@ -221,6 +247,10 @@ EventHandlerResult AutoshiftDygma::beforeReportingState()
    * pressed by rewriting the scanner's held events in onKeyswitchEvent(). */
   handleKeyswitchEvent(Key(pending_kc_, SHIFT_HELD), pending_addr_, IS_PRESSED | INJECTED);
 
+  /* The shifted key is in this cycle's report, though the key's own event
+   * this cycle was swallowed while we waited. */
+  setKeyBit(let_through_this_cycle_, pending_addr_, true);
+
   debug_holds_++;
   AS_LOG("[AS] HOLD -> emitting shifted kc=0x%02X", pending_kc_);
   state_ = State::HOLDING;
@@ -244,16 +274,24 @@ void AutoshiftDygma::passThroughAsPlainKey(Key &mapped_key, KeyAddr key_addr,
   }
 }
 
-void AutoshiftDygma::pressHeldModifiers(void)
+void AutoshiftDygma::pressHeldKeys(void)
 {
   for (auto key_addr : KeyAddr::all())
   {
-    /* Only keys already down before this cycle: a modifier going down right
-     * now is the one interrupting us by rollover, and it must land AFTER the
-     * tap, not on it. */
+    /* Only keys already down before this cycle: a key going down right now is
+     * the one interrupting us by rollover, and it must land AFTER the tap, not
+     * on it. */
     if (!Runtime.device().isKeyswitchPressed(key_addr) ||
         !Runtime.device().wasKeyswitchPressed(key_addr) ||
         Runtime.device().isKeyMasked(key_addr))
+    {
+      continue;
+    }
+
+    /* Only keys in the report the host has now. That leaves out the keys we
+     * swallow (pending and resolved) and the keys a plugin ahead of us holds
+     * back (Combos members): adding those would type them. */
+    if (!keyBit(let_through_last_cycle_, key_addr))
     {
       continue;
     }
@@ -264,9 +302,7 @@ void AutoshiftDygma::pressHeldModifiers(void)
      * which overwrites the cached entry. */
     Key key = Layer.lookup(key_addr);
 
-    if ((key.getFlags() & (SYNTHETIC | RESERVED)) ||
-        key.getKeyCode() < HID_KEYBOARD_FIRST_MODIFIER ||
-        key.getKeyCode() > HID_KEYBOARD_LAST_MODIFIER)
+    if ((key.getFlags() & (SYNTHETIC | RESERVED)) || key.getKeyCode() == 0)
     {
       continue;
     }
@@ -295,11 +331,13 @@ void AutoshiftDygma::emitTap(void)
   Key key(pending_kc_, 0);
 
   /* The report is rebuilt from scratch every cycle, key by key in scan order,
-   * and emitTap() runs in the middle of that scan. Any modifier sitting on a
-   * later row (Shift, Ctrl, Alt, GUI on the bottom rows, most of all) has not
-   * been re-pressed yet, so without this the tap would reach the host bare:
-   * Ctrl+C would type a plain 'c'. */
-  pressHeldModifiers();
+   * and emitTap() runs in the middle of that scan. Any key sitting later in
+   * the scan has not been re-pressed yet. A missing modifier (Shift, Ctrl, Alt,
+   * GUI on the bottom rows, most of all) would make the tap reach the host
+   * bare: Ctrl+C would type a plain 'c'. Any other missing key would come up
+   * on the host and go down again at the end of the cycle: a held 'S' would
+   * be typed twice. */
+  pressHeldKeys();
   pressOneShotModifiers();
 
   /* Press and release fit in a single cycle, as long as the report is pushed
@@ -321,7 +359,7 @@ void AutoshiftDygma::emitTap(void)
    * this cycle -- so put those back. */
   if (::OneShot.consumeOnKeyPress(key))
   {
-    pressHeldModifiers();
+    pressHeldKeys();
   }
 
   debug_taps_++;
