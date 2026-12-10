@@ -155,6 +155,10 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
    * by rollover, if any. */
   void emitTap(KeyAddr interrupting_addr = KeyAddr());
 
+  /* Is the key in the report the host has now, and in this cycle's last
+   * report too? */
+  bool isInHostReport(KeyAddr key_addr);
+
   /* Adds to the report every key that was in the last report and is still
    * held, ahead of a mid-scan sendReport(). Leaves out `interrupting_addr`. */
   void pressHeldKeys(KeyAddr interrupting_addr);

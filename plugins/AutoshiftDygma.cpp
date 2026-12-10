@@ -291,36 +291,42 @@ void AutoshiftDygma::passThroughAsPlainKey(Key &mapped_key, KeyAddr key_addr,
   }
 }
 
+bool AutoshiftDygma::isInHostReport(KeyAddr key_addr)
+{
+  /* A key whose release still waits in the Qukeys queue stays in the report
+   * even if it is up already: Qukeys presses it again after the scan. */
+  bool held_by_qukeys = ::qukeys.isReleaseQueued(key_addr);
+
+  /* Only keys already down before this cycle: a key going down right now is
+   * not in the report yet.
+   *
+   * A key coming up in this cycle stays: Qukeys queues its release and
+   * presses it again after the scan, so it is in this cycle's last report
+   * too. Left out of a tap's report, it would come up on the host and go down
+   * again: a held 'I' let go together with the tap would be typed again as
+   * 'i'. */
+  if ((!held_by_qukeys && !Runtime.device().wasKeyswitchPressed(key_addr)) ||
+      Runtime.device().isKeyMasked(key_addr))
+  {
+    return false;
+  }
+
+  /* Only keys we let through. That leaves out the keys we swallow (pending
+   * and resolved) and the keys a plugin ahead of us holds back (Combos
+   * members). It also leaves out the keys whose press still waits in the
+   * Qukeys queue: we let their events through, but Qukeys holds them back. */
+  return keyBit(let_through_last_cycle_, key_addr) && !::qukeys.isPressQueued(key_addr);
+}
+
 void AutoshiftDygma::pressHeldKeys(KeyAddr interrupting_addr)
 {
   for (auto key_addr : KeyAddr::all())
   {
-    /* A key whose release still waits in the Qukeys queue stays in the report
-     * even if it is up already: Qukeys presses it again after the scan. */
-    bool held_by_qukeys = ::qukeys.isReleaseQueued(key_addr);
-
-    /* Only keys already down before this cycle: a key going down right now is
-     * the one interrupting us by rollover, and it must land AFTER the tap, not
-     * on it. A press Qukeys replays interrupts us too, though its key has
-     * been down for a while.
-     *
-     * A key coming up in this cycle stays: Qukeys queues its release and
-     * presses it again after the scan, so it is in this cycle's last report
-     * too. Left out here, it would come up on the host and go down again:
-     * a held 'I' let go together with the tap would be typed again as 'i'. */
-    if ((!held_by_qukeys && !Runtime.device().wasKeyswitchPressed(key_addr)) ||
-        Runtime.device().isKeyMasked(key_addr) ||
-        key_addr == interrupting_addr)
-    {
-      continue;
-    }
-
-    /* Only keys in the report the host has now. That leaves out the keys we
-     * swallow (pending and resolved) and the keys a plugin ahead of us holds
-     * back (Combos members): adding those would type them. It also leaves out
-     * the keys whose press still waits in the Qukeys queue: we let their
-     * events through, but Qukeys holds them back. */
-    if (!keyBit(let_through_last_cycle_, key_addr) || ::qukeys.isPressQueued(key_addr))
+    /* Only keys the host has: adding any other would type it. Not the key
+     * interrupting us by rollover either, though: it must land AFTER the tap,
+     * not on it. A press Qukeys replays interrupts us too, though its key has
+     * been down for a while. */
+    if (key_addr == interrupting_addr || !isInHostReport(key_addr))
     {
       continue;
     }
