@@ -190,8 +190,8 @@ class Qukeys : public kaleidoscope::Plugin {
   // A wildcard value for a qukey that exists on every layer.
   static constexpr int8_t layer_wildcard{-1};
 
-  // Is there a key press sitting unflushed at the head of the queue, i.e. a
-  // tap/hold decision still in flight?
+  // Is there a key press sitting unflushed in the queue, i.e. a tap/hold
+  // decision still in flight, or a press still waiting behind one?
   //
   // Plugins registered before keyRoleManager consume their own events, so
   // Qukeys never sees them and cannot close a chord with them. They must query
@@ -199,9 +199,19 @@ class Qukeys : public kaleidoscope::Plugin {
   //
   // Deliberately conservative: this fires for any unflushed press, not just
   // qukeys. `isQukey()` is not usable here because it is non-const and writes
-  // `queue_head_` as a side effect.
+  // `queue_head_` as a side effect. The whole queue counts, not just its head:
+  // behind a release at the head, a press still waits its turn, and a key
+  // consumed now would reach the host ahead of it.
   bool hasPendingQukey() const {
-    return active_ && !event_queue_.isEmpty() && !event_queue_.isRelease(0);
+    if (!active_) {
+      return false;
+    }
+    for (uint8_t i{0}; i < event_queue_.length(); ++i) {
+      if (!event_queue_.isRelease(i)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // Is this event Qukeys replaying something it swallowed earlier, rather than
