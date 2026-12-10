@@ -180,6 +180,11 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
    * timer, no retention. Holding it then yields Ctrl+C rather than
    * Ctrl+Shift+C, which is what you want while arming a shortcut.
    *
+   * A held modifier lets the key through untouched as well: Ctrl, Alt or GUI
+   * means a shortcut, and Shift asks for the capital already. Held back until
+   * its own release, the key would lose a modifier let go first -- Ctrl+A
+   * typed a bare 'a' -- and a long press would add Shift: Ctrl+Shift+A.
+   *
    * The decision is taken on the genuine physical press and remembered for
    * the rest of that press. Qukeys replays what it queued as a fresh
    * toggle-on with no INJECTED flag and with the original AUTOSHIFT_* code
@@ -187,20 +192,20 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
    * which time nothing is pending any more -- deciding again there would
    * retain the key after all.
    *
-   * Except when every qukey the key waited behind turned out to be a tap.
-   * Then nothing is held for a shortcut, and the key gets its Autoshift after
-   * all, timed from its physical press. That is a roll from a Space qukey
-   * into a letter: without it, holding the letter typed it over and over
-   * instead of its capital. */
+   * Except when every qukey the key waited behind turned out to be a tap,
+   * and no modifier is held. Then nothing is held for a shortcut, and the key
+   * gets its Autoshift after all, timed from its physical press. That is a
+   * roll from a Space qukey into a letter: without it, holding the letter
+   * typed it over and over instead of its capital. */
   bool replayed_press = false;
 
   if (keyToggledOn(key_state))
   {
     if (!keyRoleManager.isReplayingQueuedEvent())
     {
-      setBypassed(key_addr, keyRoleManager.hasPendingRoleKey());
+      setBypassed(key_addr, keyRoleManager.hasPendingRoleKey() || isModifierHeld());
     }
-    else if (isBypassed(key_addr) && ::qukeys.isReplayAfterQukeyTap())
+    else if (isBypassed(key_addr) && ::qukeys.isReplayAfterQukeyTap() && !isModifierHeld())
     {
       setBypassed(key_addr, false);
       replayed_press = true;
@@ -212,7 +217,7 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
     if (keyToggledOn(key_state))
     {
       debug_bypassed_++;
-      AS_LOG("[AS] bypassed: a qukey or superkey is still pending");
+      AS_LOG("[AS] bypassed: a qukey or superkey is still pending, or a modifier is held");
     }
     passThroughAsPlainKey(mapped_key, key_addr, keycode, key_state);
     return EventHandlerResult::OK;
@@ -316,6 +321,32 @@ bool AutoshiftDygma::isInHostReport(KeyAddr key_addr)
    * members). It also leaves out the keys whose press still waits in the
    * Qukeys queue: we let their events through, but Qukeys holds them back. */
   return keyBit(let_through_last_cycle_, key_addr) && !::qukeys.isPressQueued(key_addr);
+}
+
+bool AutoshiftDygma::isModifierHeld(void)
+{
+  for (auto key_addr : KeyAddr::all())
+  {
+    if (!isInHostReport(key_addr))
+    {
+      continue;
+    }
+
+    /* Only modifier keys count: Ctrl, Shift, Alt and GUI, also as the hold of
+     * a qukey or superkey, which leaves its modifier in the live composite
+     * keymap. A key that only carries a modifier flag, such as "(" or a
+     * capital we are holding, doesn't. */
+    Key key = Layer.lookup(key_addr);
+
+    if (!(key.getFlags() & (SYNTHETIC | RESERVED)) &&
+        key.getKeyCode() >= HID_KEYBOARD_FIRST_MODIFIER &&
+        key.getKeyCode() <= HID_KEYBOARD_LAST_MODIFIER)
+    {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 void AutoshiftDygma::pressHeldKeys(KeyAddr interrupting_addr)

@@ -84,7 +84,7 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
   uint32_t start_time_   = 0;
 
   /* One bit per key address: "this key was let through as a plain key because
-   * something was pending when it was pressed".
+   * something was pending, or a modifier was held, when it was pressed".
    *
    * The decision has to outlive the press event itself. Qukeys swallows the
    * key into its queue and replays it later WITHOUT the INJECTED flag, and its
@@ -93,7 +93,7 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
    * AUTOSHIFT_* code, at a moment when nothing is pending any more. Deciding
    * again there would retain the key and turn Ctrl+A into Ctrl+Shift+A. The
    * bit is only cleared there when every qukey the key waited behind turned
-   * out to be a tap.
+   * out to be a tap and no modifier is held.
    *
    * Sized for the largest Dygma matrix rather than the current one, so the
    * plugin is board-independent. Stale bits are harmless: every genuine
@@ -159,6 +159,9 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
    * report too? */
   bool isInHostReport(KeyAddr key_addr);
 
+  /* Does the host have a modifier key down: Ctrl, Shift, Alt or GUI? */
+  bool isModifierHeld(void);
+
   /* Adds to the report every key that was in the last report and is still
    * held, ahead of a mid-scan sendReport(). Leaves out `interrupting_addr`. */
   void pressHeldKeys(KeyAddr interrupting_addr);
@@ -197,7 +200,7 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
   uint16_t debug_seen_     = 0;  /* events with an AUTOSHIFT_* code       */
   uint16_t debug_taps_     = 0;  /* resolved as a tap                     */
   uint16_t debug_holds_    = 0;  /* resolved as a hold (shifted)          */
-  uint16_t debug_bypassed_ = 0;  /* let through: qukey/superkey pending   */
+  uint16_t debug_bypassed_ = 0;  /* let through: pending or modifier held */
   uint16_t debug_degraded_ = 0;  /* let through: invalid/disabled/capsword */
 };
 
