@@ -82,10 +82,6 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
   uint8_t  pending_kc_   = 0;
   uint32_t start_time_   = 0;
 
-  /* Address whose tap was emitted by rollover while the key was still down.
-   * Its events are swallowed until it is physically released. */
-  KeyAddr  resolved_addr_;
-
   /* One bit per key address: "this key was let through as a plain key because
    * something was pending when it was pressed".
    *
@@ -104,6 +100,20 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
 
   bool isBypassed(KeyAddr key_addr) const { return keyBit(bypassed_, key_addr); }
   void setBypassed(KeyAddr key_addr, bool bypassed) { setKeyBit(bypassed_, key_addr, bypassed); }
+
+  /* One bit per key address: "this key's tap was emitted by rollover while the
+   * key was still down". Its events are swallowed until it is physically
+   * released.
+   *
+   * One bit per key, not a single address: in a fast roll every retained key
+   * is resolved by the next one, so several resolved keys can be down at once.
+   * With a single address, the third key of "mou" overwrote the first. The
+   * held events of "m" then got through as the plain key that emitTap() had
+   * cached for its address, and "mou" came out as "momu". */
+  uint8_t  resolved_[MAX_TRACKED_KEYS / 8] = {0};
+
+  bool isResolved(KeyAddr key_addr) const { return keyBit(resolved_, key_addr); }
+  void setResolved(KeyAddr key_addr, bool resolved) { setKeyBit(resolved_, key_addr, resolved); }
 
   static bool keyBit(const uint8_t *bits, KeyAddr key_addr) {
     if (!key_addr.isValid()) return false;

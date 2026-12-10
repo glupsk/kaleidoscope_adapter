@@ -65,11 +65,11 @@ EventHandlerResult AutoshiftDygma::onKeyswitchEvent(Key &mapped_key, KeyAddr key
    * Swallow everything from it until it comes back up, otherwise the scanner
    * would keep re-pressing the character every cycle and the host would repeat
    * it. */
-  if (key_addr == resolved_addr_)
+  if (isResolved(key_addr))
   {
     if (keyToggledOff(key_state))
     {
-      resolved_addr_ = KeyAddr();
+      setResolved(key_addr, false);
     }
 
     return EventHandlerResult::EVENT_CONSUMED;
@@ -101,7 +101,7 @@ EventHandlerResult AutoshiftDygma::onKeyswitchEvent(Key &mapped_key, KeyAddr key
   {
     /* The tapped key has not been physically released yet, so claim its
      * address until it is. */
-    resolved_addr_ = pending_addr_;
+    setResolved(pending_addr_, true);
     emitTap();
   }
 
