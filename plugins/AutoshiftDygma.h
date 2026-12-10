@@ -102,21 +102,24 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
   static constexpr uint8_t MAX_TRACKED_KEYS = 128;
   uint8_t  bypassed_[MAX_TRACKED_KEYS / 8] = {0};
 
-  bool isBypassed(KeyAddr key_addr) const {
+  bool isBypassed(KeyAddr key_addr) const { return keyBit(bypassed_, key_addr); }
+  void setBypassed(KeyAddr key_addr, bool bypassed) { setKeyBit(bypassed_, key_addr, bypassed); }
+
+  static bool keyBit(const uint8_t *bits, KeyAddr key_addr) {
     if (!key_addr.isValid()) return false;
     uint8_t offset = key_addr.toInt();
     if (offset >= MAX_TRACKED_KEYS) return false;
-    return (bypassed_[offset >> 3] & (1 << (offset & 7))) != 0;
+    return (bits[offset >> 3] & (1 << (offset & 7))) != 0;
   }
 
-  void setBypassed(KeyAddr key_addr, bool bypassed) {
+  static void setKeyBit(uint8_t *bits, KeyAddr key_addr, bool value) {
     if (!key_addr.isValid()) return;
     uint8_t offset = key_addr.toInt();
     if (offset >= MAX_TRACKED_KEYS) return;
-    if (bypassed) {
-      bypassed_[offset >> 3] |= (1 << (offset & 7));
+    if (value) {
+      bits[offset >> 3] |= (1 << (offset & 7));
     } else {
-      bypassed_[offset >> 3] &= ~(1 << (offset & 7));
+      bits[offset >> 3] &= ~(1 << (offset & 7));
     }
   }
 
