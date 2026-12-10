@@ -225,6 +225,46 @@ class Qukeys : public kaleidoscope::Plugin {
     return flushing_queue_;
   }
 
+  // Was the event being replayed queued behind one or more qukeys that all
+  // took their tap role? It arrived while they were undecided, and none of
+  // them ended up as a modifier or a layer shift.
+  //
+  // A plugin ahead of Qukeys that let a key through as an ordinary key because
+  // a qukey was pending can ask this on the key's replayed press: when true,
+  // nothing is held for a shortcut, so the key can get its own handling after
+  // all.
+  bool isReplayAfterQukeyTap() const {
+    return flushing_queue_ && replay_after_qukey_tap_;
+  }
+
+  // When the event being replayed happened, on the event queue's 16-bit clock.
+  uint16_t replayedEventTimestamp() const {
+    return replayed_event_timestamp_;
+  }
+
+  // Is the press of the key at `k` still waiting in the queue? Such a key is
+  // physically held but not in the report yet.
+  bool isPressQueued(KeyAddr k) const {
+    for (uint8_t i{0}; i < event_queue_.length(); ++i) {
+      if (event_queue_.addr(i) == k) {
+        return !event_queue_.isRelease(i);
+      }
+    }
+    return false;
+  }
+
+  // Is the release of the key at `k` still waiting in the queue, its press
+  // already flushed? Such a key may be up already, but it stays in the report:
+  // beforeReportingState() presses it again every cycle until then.
+  bool isReleaseQueued(KeyAddr k) const {
+    for (uint8_t i{0}; i < event_queue_.length(); ++i) {
+      if (event_queue_.addr(i) == k) {
+        return event_queue_.isRelease(i);
+      }
+    }
+    return false;
+  }
+
   // Kaleidoscope hook functions.
   EventHandlerResult onKeyswitchEvent(Key &mapped_key,
                                       KeyAddr key_addr,
@@ -282,6 +322,18 @@ class Qukeys : public kaleidoscope::Plugin {
   // its event queue. We can't just use an "injected" key state flag, because
   // that would cause other plugins to also ignore the event.
   bool flushing_queue_{false};
+
+  // How many of the queued events wait behind the latest qukey to be decided
+  // (they arrived while it was undecided, or while those were still being
+  // flushed), and whether every qukey decided since the first of those events
+  // took its tap role. Kept by flushEvent() and onKeyswitchEvent().
+  uint8_t behind_decided_qukey_{0};
+  bool behind_taps_only_{false};
+
+  // About the event being replayed, for isReplayAfterQukeyTap() and
+  // replayedEventTimestamp().
+  bool replay_after_qukey_tap_{false};
+  uint16_t replayed_event_timestamp_{0};
 
   // A cache of the current qukey's primary and alternate key values, so we
   // don't have to keep looking them up from PROGMEM.

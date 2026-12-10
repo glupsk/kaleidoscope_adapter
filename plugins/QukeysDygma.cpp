@@ -73,6 +73,11 @@ EventHandlerResult Qukeys::onKeyswitchEvent(Key& key, KeyAddr k, uint8_t key_sta
     }
     // If we can't trivially ignore the event, just add it to the queue.
     event_queue_.append(k, key_state);
+    // While events that arrived during a qukey's decision are still being
+    // flushed, a new event waits behind them, and so behind that qukey too.
+    if (behind_decided_qukey_ > 0) {
+      ++behind_decided_qukey_;
+    }
     // In order to prevent overflowing the queue, process it now.
     if (event_queue_.isFull()) {
       processQueue();
@@ -323,6 +328,29 @@ void Qukeys::flushEvent(Key event_key) {
        (event_key >= Key_Minus && event_key <= Key_Slash))) {
     prior_keypress_timestamp_ = event_queue_.timestamp(0);
   }
+
+  // Keep track of which events arrived while a qukey was undecided. Only a
+  // qukey press leaves `queue_head_` with an alternate key; `isQukey()` makes
+  // it transparent for any other key. Every event behind the qukey in the
+  // queue arrived while it was undecided.
+  if (!event_queue_.isRelease(0) && queue_head_.alternate_key != Key_Transparent) {
+    // Its hold role is the alternate key, or the primary one for a
+    // SpaceCadet-type key.
+    bool held = (event_key == queue_head_.alternate_key) !=
+                isModifierKey(queue_head_.primary_key);
+    if (behind_decided_qukey_ == 0) {
+      behind_taps_only_ = true;
+    }
+    behind_taps_only_ = behind_taps_only_ && !held;
+    behind_decided_qukey_ = event_queue_.length() - 1;
+    replay_after_qukey_tap_ = false;
+  } else {
+    replay_after_qukey_tap_ = behind_decided_qukey_ > 0 && behind_taps_only_;
+    if (behind_decided_qukey_ > 0) {
+      --behind_decided_qukey_;
+    }
+  }
+  replayed_event_timestamp_ = event_queue_.timestamp(0);
 
   // Remove the head event from the queue:
   event_queue_.shift();
