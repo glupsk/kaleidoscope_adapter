@@ -21,6 +21,7 @@
 #include "Kaleidoscope-FocusSerial.h"
 #include "kaleidoscope/key_events.h"
 #include "kaleidoscope/keyswitch_state.h"
+#include "kaleidoscope/layers.h"
 
 /* ---------------------------------------------------------------------------
  * TEMPORARY debug logging. See the matching block in AutoshiftDygma.cpp for
@@ -70,14 +71,23 @@ static bool isDash(uint8_t keycode)
 
 EventHandlerResult CapsWordTriggerDygma::onKeyswitchEvent(Key &mapped_key, KeyAddr key_addr, uint8_t key_state)
 {
-  if (key_state & INJECTED)
+  if (mapped_key.getRaw() != ranges::CAPS_WORD)
   {
     return EventHandlerResult::OK;
   }
 
-  if (mapped_key.getRaw() != ranges::CAPS_WORD)
+  /* A Superkey sends its action (tap, hold, double tap...) as one INJECTED
+   * press at the Superkey's own address, see ActionsDriver::action_handler().
+   * This used to return early on INJECTED, so CapsWord on a Superkey never
+   * toggled. Each action is pressed once, so toggling on it is safe.
+   *
+   * That press also makes the core cache CAPS_WORD as the live key at the
+   * Superkey's address. The Superkey's own held and release events would then
+   * look up as CAPS_WORD and be consumed below, so the Superkey would never
+   * see itself held or released. Restore the address to its keymap key. */
+  if ((key_state & INJECTED) && keyToggledOn(key_state) && key_addr.isValid())
   {
-    return EventHandlerResult::OK;
+    Layer.updateLiveCompositeKeymap(key_addr);
   }
 
   if (keyToggledOn(key_state))
