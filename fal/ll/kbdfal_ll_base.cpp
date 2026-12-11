@@ -30,6 +30,7 @@
 #include "LEDControlDygma.h"
 #include "MouseKeysDygma.h"
 #include "OneShotDygma.h"
+#include "UnshiftDygma.h"
 
 // Kaleidoscope
 #include "Kaleidoscope-FocusSerial.h"
@@ -74,7 +75,10 @@ KALEIDOSCOPE_INIT_PLUGINS
     KbdInterface,
     /*CapsWord shift — must follow KbdInterface, which looks its key table up by
       the exact raw value and would miss a key carrying SHIFT_HELD*/
-    CapsWordShift
+    CapsWordShift,
+    /*Unshift — last of all: it reads Shift as the plugins above hand it out and
+      drops it from the report after them*/
+    Unshift
 );
 
 result_t kbdfal_ll_base_init( void )
