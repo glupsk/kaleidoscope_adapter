@@ -90,6 +90,7 @@ bool CombosDygma::actionAllowed(uint16_t raw) const
   /* An Autoshift code as a combo action makes no sense: the combo has no
    * "hold the base key" gesture to build a shifted form from. */
   if (raw >= ranges::AUTOSHIFT_FIRST && raw <= ranges::AUTOSHIFT_LAST) return false;
+  if (raw >= ranges::TT_FIRST && raw <= ranges::TT_LAST) return false;
 
   if (raw == 0) return false;
 
