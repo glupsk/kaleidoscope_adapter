@@ -25,12 +25,21 @@
 /* Keymap helper: AS(Key_A) is the autoshift flavour of Key_A. */
 #define AS(k) Key(kaleidoscope::ranges::AUTOSHIFT_FIRST + (k).getKeyCode())
 
+/* Keymap helper: AS_SHIFTED(Key_1) taps Shift+1 ("!") and holds a plain 1. It
+ * uses Kaleidoscope's TopsyTurvy range, TT_FIRST + keyCode, which nothing else
+ * in this firmware uses. Bazecor has no picker for it: enter the number as a
+ * custom keycode. */
+#define AS_SHIFTED(k) Key(kaleidoscope::ranges::TT_FIRST + (k).getKeyCode())
+
 namespace kaleidoscope {
 namespace plugin {
 
 /* An Autoshift key taps its base character and, when held past the timeout,
  * emits the shifted one. Keymap encoding is `ranges::AUTOSHIFT_FIRST + keyCode`
  * where keyCode is a bare HID code in AUTOSHIFT_KEYCODE_MIN..MAX.
+ *
+ * A shifted Autoshift key, `ranges::TT_FIRST + keyCode`, is the same with Shift
+ * the other way round: its tap carries Shift and its hold does not.
  *
  * The plugin is registered BEFORE keyRoleManager and consumes its own range, so
  * these events never enter the Qukeys queue nor the SuperKeys timeline, which
@@ -81,6 +90,7 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
   State    state_        = State::IDLE;
   KeyAddr  pending_addr_;   /* default-constructed to the invalid address */
   uint8_t  pending_kc_   = 0;
+  bool     pending_shifted_ = false;   /* a shifted Autoshift key: tap with Shift */
   uint32_t start_time_   = 0;
 
   /* One bit per key address: "this key was let through as a plain key because
@@ -182,7 +192,7 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
   /* Rewrites the event as the plain base key and lets it flow down the chain
    * as an ordinary key press. */
   void passThroughAsPlainKey(Key &mapped_key, KeyAddr key_addr,
-                             uint8_t keycode, uint8_t key_state);
+                             uint8_t keycode, bool shifted, uint8_t key_state);
 
   static bool isValidKeycode(uint8_t keycode) {
     return (keycode >= AUTOSHIFT_KEYCODE_MIN) && (keycode <= AUTOSHIFT_KEYCODE_MAX);

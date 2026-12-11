@@ -113,7 +113,7 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
    * modifier_flag_mask, and requestModifiers() keeps re-arming it. */
   if (state_ == State::HOLDING && key_addr == pending_addr_)
   {
-    mapped_key = Key(pending_kc_, SHIFT_HELD);
+    mapped_key = Key(pending_kc_, pending_shifted_ ? 0 : SHIFT_HELD);
 
     if (keyToggledOff(key_state))
     {
@@ -138,13 +138,23 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
   }
 
   uint16_t raw = mapped_key.getRaw();
+  uint8_t keycode;
+  bool shifted;
 
-  if (raw < ranges::AUTOSHIFT_FIRST || raw > ranges::AUTOSHIFT_LAST)
+  if (raw >= ranges::AUTOSHIFT_FIRST && raw <= ranges::AUTOSHIFT_LAST)
+  {
+    keycode = (uint8_t)(raw - ranges::AUTOSHIFT_FIRST);
+    shifted = false;
+  }
+  else if (raw >= ranges::TT_FIRST && raw <= ranges::TT_LAST)
+  {
+    keycode = (uint8_t)(raw - ranges::TT_FIRST);
+    shifted = true;
+  }
+  else
   {
     return EventHandlerResult::OK;
   }
-
-  uint8_t keycode = (uint8_t)(raw - ranges::AUTOSHIFT_FIRST);
 
   if (keyToggledOn(key_state))
   {
@@ -172,7 +182,7 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
       AS_LOG("[AS] degraded to plain: validKc=%d cfg=%d capsword=%d",
              isValidKeycode(keycode), p_autoshift_config != nullptr, CapsWordTrigger.isActive());
     }
-    passThroughAsPlainKey(mapped_key, key_addr, keycode, key_state);
+    passThroughAsPlainKey(mapped_key, key_addr, keycode, shifted, key_state);
     return EventHandlerResult::OK;
   }
 
@@ -224,7 +234,7 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
       debug_bypassed_++;
       AS_LOG("[AS] bypassed: a qukey or superkey is still pending, or a modifier is held");
     }
-    passThroughAsPlainKey(mapped_key, key_addr, keycode, key_state);
+    passThroughAsPlainKey(mapped_key, key_addr, keycode, shifted, key_state);
     return EventHandlerResult::OK;
   }
 
@@ -232,6 +242,7 @@ EventHandlerResult AutoshiftDygma::processKeyswitchEvent(Key &mapped_key, KeyAdd
   {
     pending_addr_ = key_addr;
     pending_kc_   = keycode;
+    pending_shifted_ = shifted;
     start_time_   = replayed_press ? replayedPressTime() : Runtime.millisAtCycleStart();
     state_        = State::WAITING;
 
@@ -272,7 +283,7 @@ EventHandlerResult AutoshiftDygma::beforeReportingState()
    * toggled_on, so a Key carrying SHIFT_HELD that arrives as a plain hold
    * would never put the shift in the report. From here on the key is kept
    * pressed by rewriting the scanner's held events in onKeyswitchEvent(). */
-  handleKeyswitchEvent(Key(pending_kc_, SHIFT_HELD), pending_addr_, IS_PRESSED | INJECTED);
+  handleKeyswitchEvent(Key(pending_kc_, pending_shifted_ ? 0 : SHIFT_HELD), pending_addr_, IS_PRESSED | INJECTED);
 
   /* The shifted key is in this cycle's report, though the key's own event
    * this cycle was swallowed while we waited. */
@@ -286,9 +297,10 @@ EventHandlerResult AutoshiftDygma::beforeReportingState()
 }
 
 void AutoshiftDygma::passThroughAsPlainKey(Key &mapped_key, KeyAddr key_addr,
-                                           uint8_t keycode, uint8_t key_state)
+                                           uint8_t keycode, bool shifted, uint8_t key_state)
 {
-  mapped_key = Key(keycode, 0);
+  /* A shifted Autoshift key goes through as its tap: Shift+1 is a plain "!". */
+  mapped_key = Key(keycode, shifted ? SHIFT_HELD : 0);
 
   /* key_events.cpp already cached the raw AUTOSHIFT_* code for this address
    * before the plugin chain ran, so every downstream Key_NoKey re-lookup --
@@ -425,6 +437,9 @@ bool AutoshiftDygma::claimHeldBackKey(Key &mapped_key, KeyAddr key_addr)
 
   uint8_t keycode = mapped_key.getKeyCode();
 
+  /* passThroughAsPlainKey() let a shifted Autoshift key through with Shift. */
+  bool shifted = (mapped_key.getFlags() & SHIFT_HELD) != 0;
+
   if (!isValidKeycode(keycode) ||
       p_autoshift_config == nullptr ||
       p_autoshift_config->enabled == 0 ||
@@ -444,12 +459,13 @@ bool AutoshiftDygma::claimHeldBackKey(Key &mapped_key, KeyAddr key_addr)
   setBypassed(key_addr, false);
   pending_addr_ = key_addr;
   pending_kc_   = keycode;
+  pending_shifted_ = shifted;
   start_time_   = Runtime.millisAtCycleStart();
   state_        = State::WAITING;
 
   /* key_events.cpp has just cached the plain key for this address. The key's
    * held events must look up as ours again to reach the waiting state. */
-  Layer.updateLiveCompositeKeymap(key_addr, Key(uint16_t(ranges::AUTOSHIFT_FIRST + keycode)));
+  Layer.updateLiveCompositeKeymap(key_addr, Key(uint16_t((shifted ? ranges::TT_FIRST : ranges::AUTOSHIFT_FIRST) + keycode)));
 
   AS_LOG("[AS] took back a key the superkey timeline held back, kc=0x%02X", keycode);
 
@@ -458,7 +474,7 @@ bool AutoshiftDygma::claimHeldBackKey(Key &mapped_key, KeyAddr key_addr)
 
 void AutoshiftDygma::emitTap(KeyAddr interrupting_addr)
 {
-  Key key(pending_kc_, 0);
+  Key key(pending_kc_, pending_shifted_ ? SHIFT_HELD : 0);
 
   /* The report is rebuilt from scratch every cycle, key by key in scan order,
    * and emitTap() runs in the middle of that scan. Any key sitting later in
@@ -497,6 +513,7 @@ void AutoshiftDygma::emitTap(KeyAddr interrupting_addr)
   state_        = State::IDLE;
   pending_addr_ = KeyAddr();
   pending_kc_   = 0;
+  pending_shifted_ = false;
 }
 
 EventHandlerResult AutoshiftDygma::onFocusEvent(const char *command)
