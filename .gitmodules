@@ -1,6 +1,7 @@
 [submodule "kaleidoscope"]
 	path = kaleidoscope
 	url = https://github.com/glupsk/Kaleidoscope-Dygma.git
+	branch = sonsei-v1.2.0-glupsk
 [submodule "keyboard_api"]
 	path = keyboard_api
 	url = git@github.com:Dygmalab/keyboard_api.git
